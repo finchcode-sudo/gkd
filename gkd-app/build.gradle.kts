@@ -27,7 +27,7 @@ plugins {
 android {
     namespace = "li.gkd.app"
     defaultConfig {
-        applicationId = "li.songe.gkd.plus"
+        applicationId = "li.songe.gkd.plus.app"
         versionCode = 95
         versionName = "1.12.2-plus.1"
 
