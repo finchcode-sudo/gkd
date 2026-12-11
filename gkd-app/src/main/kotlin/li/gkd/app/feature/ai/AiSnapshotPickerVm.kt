@@ -84,7 +84,7 @@ class AiSnapshotPickerVm : BaseViewModel() {
      * 有坐标时不调用 AI：触发条件取所选组件，点击位置用标的绝对坐标，直接在本地生成并入库。
      * AI 只能读到节点文字、看不到截图，对节点树里没有的弹窗按钮写不出可靠规则。
      */
-    fun generateLocal(snapshotId: Long, appId: String, node: NodeInfo, point: Pair<Int, Int>) {
+    fun generateLocal(snapshotId: Long, appId: String, node: NodeInfo, point: Pair<Int, Int>?) {
         val snap = snapshotMutable.value
         scope.launchUi {
             AiRuleLauncher.ensureConversation(snapshotId, appId)
@@ -93,15 +93,23 @@ class AiSnapshotPickerVm : BaseViewModel() {
                 snapshotId = snapshotId,
                 message = AiMessage(
                     role = "user",
-                    content = "按坐标 (${point.first}, ${point.second}) 在本地生成规则，不调用 AI。",
+                    content = if (point != null) {
+                        "按坐标 (${point.first}, ${point.second}) 在本地生成规则，不调用 AI。"
+                    } else {
+                        "按所选组件在本地生成规则，不调用 AI。"
+                    },
                     time = System.currentTimeMillis(),
                 ),
             )
-            val ruleText = buildPointRule(appId, snap?.appInfo?.name, snap?.activityId, node, point)
+            val ruleText = buildLocalRule(appId, snap?.appInfo?.name, snap?.activityId, node, point)
             val ok = AiRuleGenerator.acceptLocalRule(
                 snapshotId = snapshotId,
                 ruleText = ruleText,
-                note = "触发条件：${selectorOf(node)}；点击位置：屏幕坐标 (${point.first}, ${point.second})。",
+                note = if (point != null) {
+                    "触发条件：${selectorOf(node)}；点击位置：屏幕坐标 (${point.first}, ${point.second})。"
+                } else {
+                    "触发条件并点击：${selectorOf(node)}。"
+                },
             )
             ToastUtils.toast(if (ok) "规则已生成并加入本地规则" else "规则无效，未加入")
         }
@@ -128,25 +136,30 @@ class AiSnapshotPickerVm : BaseViewModel() {
 
     private fun escapeSelector(s: String) = s.replace("\\", "\\\\").replace("\"", "\\\"")
 
-    private fun buildPointRule(
+    private fun buildLocalRule(
         appId: String,
         appName: String?,
         activityId: String?,
         node: NodeInfo,
-        point: Pair<Int, Int>,
+        point: Pair<Int, Int>?,
     ): String {
         val rule = JSONObject()
             .put("key", 0)
             .put("matches", selectorOf(node))
-            .put("action", "clickCenter")
-            .put(
-                "position",
-                JSONObject().put("x", point.first.toString()).put("y", point.second.toString()),
-            )
+        if (point != null) {
+            rule.put("action", "clickCenter")
+                .put(
+                    "position",
+                    JSONObject().put("x", point.first.toString()).put("y", point.second.toString()),
+                )
+        }
         val group = JSONObject()
             .put("key", 0)
-            .put("name", "点击坐标")
-            .put("desc", "点击屏幕坐标 (${point.first}, ${point.second})")
+            .put("name", if (point != null) "点击坐标" else "点击组件")
+            .put(
+                "desc",
+                if (point != null) "点击屏幕坐标 (${point.first}, ${point.second})" else "点击所选组件",
+            )
             .put("actionMaximum", 1)
             .put("resetMatch", "match")
             .put("rules", JSONArray().put(rule))

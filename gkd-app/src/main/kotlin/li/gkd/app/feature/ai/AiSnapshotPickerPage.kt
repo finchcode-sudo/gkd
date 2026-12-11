@@ -304,21 +304,16 @@ fun AiSnapshotPickerPage(route: AiSnapshotPickerRoute) {
                         enabled = effectiveNodes.isNotEmpty(),
                         onClick = throttle {
                             val appId = snapshot?.appId ?: return@throttle
-                            val point = markedPoint
-                            if (point != null) {
-                                // 有坐标：本地直接生成，不调用 AI
-                                val node = effectiveNodes.lastOrNull() ?: return@throttle
-                                vm.generateLocal(route.snapshotId, appId, node, point)
-                            } else {
-                                vm.generateDirect(route.snapshotId, appId, effectiveNodes, null)
-                            }
+                            // 坐标 / 组件模式都在本地直接生成，不调用 AI
+                            val node = effectiveNodes.lastOrNull() ?: return@throttle
+                            vm.generateLocal(route.snapshotId, appId, node, markedPoint)
                             mainVm.popPage()
                         },
                         modifier = Modifier.weight(1f),
                         contentPadding = compactButtonPadding,
                     ) {
                         Text(
-                            text = if (markedPoint != null) "本地生成" else "直接生成",
+                            text = "本地生成",
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
