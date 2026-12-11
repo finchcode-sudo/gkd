@@ -1,4 +1,4 @@
-name: Build GKD Mod
+name: Build
 
 on:
   push:
@@ -8,6 +8,12 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # 仓库自带固定签名，保证每次构建签名一致，可直接覆盖安装
+      GKD_STORE_FILE: ${{ github.workspace }}/signing/gkd-plus.jks
+      GKD_STORE_PASSWORD: gkdplus123
+      GKD_KEY_ALIAS: gkdplus
+      GKD_KEY_PASSWORD: gkdplus123
     steps:
       - uses: actions/checkout@v4
 
@@ -24,5 +30,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: gkd-mod-apk
+          name: gkd-plus-apk
           path: gkd-app/build/outputs/apk/gkd/release/*.apk
