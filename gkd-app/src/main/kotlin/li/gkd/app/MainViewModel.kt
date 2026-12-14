@@ -392,7 +392,7 @@ class MainViewModel : BaseViewModel() {
 
     init {
         // preload
-        AppInfoRepository.appIconMapFlow.value
+        AppInfoRepository.appInfoMapFlow.value
         scope.launchLogged(Dispatchers.IO) {
             // 每次进入删除缓存
             FolderUtils.clearCache()

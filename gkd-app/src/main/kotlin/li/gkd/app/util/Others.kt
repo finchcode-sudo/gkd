@@ -2,6 +2,7 @@ package li.gkd.app.util
 
 import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.graphics.drawable.Drawable
 import android.os.Handler
@@ -73,8 +74,8 @@ private val Drawable.safeDrawable: Drawable?
         null
     }
 
-val PackageInfo.pkgIcon: Drawable?
-    get() = applicationInfo?.loadIcon(app.packageManager)?.safeDrawable
+val ApplicationInfo.safeIcon: Drawable?
+    get() = loadIcon(app.packageManager).safeDrawable
 
 private fun Char.isAsciiLetter(): Boolean {
     return this in 'a'..'z' || this in 'A'..'Z'
