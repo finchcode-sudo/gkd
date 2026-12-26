@@ -84,8 +84,13 @@ class AiSnapshotPickerVm : BaseViewModel() {
      * 有坐标时不调用 AI：触发条件取所选组件，点击位置用标的绝对坐标，直接在本地生成并入库。
      * AI 只能读到节点文字、看不到截图，对节点树里没有的弹窗按钮写不出可靠规则。
      */
-    fun generateLocal(snapshotId: Long, appId: String, node: NodeInfo, point: Pair<Int, Int>?) {
+    fun generateLocal(snapshotId: Long, appId: String, selected: NodeInfo, marked: Pair<Int, Int>?) {
         val snap = snapshotMutable.value
+        val nodes = snap?.nodes.orEmpty()
+        // 标记处有特征唯一的可点击控件时直接点控件；画出来的按钮没有节点，才按坐标点
+        val target = marked?.let { clickableAt(nodes, it, snap?.screenWidth, snap?.screenHeight) }
+        val node = target ?: selected
+        val point = if (target != null) null else marked
         scope.launchUi {
             AiRuleLauncher.ensureConversation(snapshotId, appId)
             AiConversationStore.setSelectedComponents(snapshotId, listOf(node.toSelectedComponent()))
@@ -101,7 +106,9 @@ class AiSnapshotPickerVm : BaseViewModel() {
                     time = System.currentTimeMillis(),
                 ),
             )
-            val ruleText = buildLocalRule(appId, snap?.appInfo?.name, snap?.activityId, node, point)
+            // 具体的按钮/文字可以在任意页面反复触发；大容器一直存在，放开限制会乱点
+            val specific = isSpecific(node, snap?.screenWidth, snap?.screenHeight) && isUnique(nodes, node)
+            val ruleText = buildLocalRule(appId, snap?.appInfo?.name, snap?.activityId, node, point, specific)
             val ok = AiRuleGenerator.acceptLocalRule(
                 snapshotId = snapshotId,
                 ruleText = ruleText,
@@ -111,10 +118,20 @@ class AiSnapshotPickerVm : BaseViewModel() {
                     "触发条件并点击：${selectorOf(node)}。"
                 },
             )
-            ToastUtils.toast(if (ok) "规则已生成并加入本地规则" else "规则无效，未加入")
+            ToastUtils.toast(
+                when {
+                    !ok -> "规则无效，未加入"
+                    specific -> "规则已生成并加入本地规则"
+                    else -> "按钮特征不够明确，每次进页面只点一次"
+                },
+            )
         }
     }
 
+    /** 倒计时按钮的文字会变（跳过 3 → 跳过 2），只匹配「跳过」 */
+    private fun isCountdown(text: String?) = text != null && "跳过" in text && text.any { it.isDigit() }
+
+    /** 组合 id、描述、文字，单一特征容易误点 */
     private fun selectorOf(node: NodeInfo): String {
         val a = node.attr
         // vid 只在 id 以应用自己的包名开头时才有；系统控件（如 android:id/button2）要用完整 id，
@@ -123,18 +140,68 @@ class AiSnapshotPickerVm : BaseViewModel() {
         val fullId = a.id
         val text = a.text
         val desc = a.desc
-        val base = when {
-            !vid.isNullOrEmpty() -> "[vid=\"${escapeSelector(vid)}\"]"
-            !fullId.isNullOrEmpty() -> "[id=\"${escapeSelector(fullId)}\"]"
-            !text.isNullOrEmpty() -> "[text=\"${escapeSelector(text)}\"]"
-            !desc.isNullOrEmpty() -> "[desc=\"${escapeSelector(desc)}\"]"
-            else -> "[name=\"${escapeSelector(a.name.orEmpty())}\"]" +
+        val parts = mutableListOf<String>()
+        if (!vid.isNullOrEmpty()) {
+            parts += "[vid=\"${escapeSelector(vid)}\"]"
+        } else if (!fullId.isNullOrEmpty()) {
+            parts += "[id=\"${escapeSelector(fullId)}\"]"
+        }
+        if (!desc.isNullOrEmpty() && !isCountdown(desc)) parts += "[desc=\"${escapeSelector(desc)}\"]"
+        if (isCountdown(text) || isCountdown(desc)) {
+            parts += if (isCountdown(text)) "[text*=\"跳过\"]" else "[desc*=\"跳过\"]"
+        } else if (!text.isNullOrEmpty()) {
+            parts += "[text=\"${escapeSelector(text)}\"]"
+        }
+        if (parts.isEmpty()) {
+            parts += "[name=\"${escapeSelector(a.name.orEmpty())}\"]" +
                 "[left=${a.left}][top=${a.top}][right=${a.right}][bottom=${a.bottom}]"
         }
-        return "$base[visibleToUser=true]"
+        if (a.clickable) parts += "[clickable=true]"
+        return parts.joinToString("") + "[visibleToUser=true]"
+    }
+
+    /** 页面上没有第二个能匹配同一选择器特征的可见组件 */
+    private fun isUnique(nodes: List<NodeInfo>, node: NodeInfo): Boolean {
+        val a = node.attr
+        return nodes.count { other ->
+            val b = other.attr
+            b.visibleToUser &&
+                (!a.clickable || b.clickable) &&
+                (a.vid.isNullOrEmpty() || b.vid == a.vid) &&
+                (!a.vid.isNullOrEmpty() || a.id.isNullOrEmpty() || b.id == a.id) &&
+                (a.desc.isNullOrEmpty() || isCountdown(a.desc) || b.desc == a.desc) &&
+                when {
+                    isCountdown(a.text) -> b.text?.contains("跳过") == true
+                    isCountdown(a.desc) -> b.desc?.contains("跳过") == true
+                    else -> a.text.isNullOrEmpty() || b.text == a.text
+                }
+        } == 1
+    }
+
+    /** 坐标处最小的可点击控件；太大、没特征或有重复的不算 */
+    private fun clickableAt(
+        nodes: List<NodeInfo>,
+        point: Pair<Int, Int>,
+        screenWidth: Int?,
+        screenHeight: Int?,
+    ): NodeInfo? {
+        val (x, y) = point
+        val hit = nodes.filter {
+            val a = it.attr
+            a.clickable && a.visibleToUser && x >= a.left && x < a.right && y >= a.top && y < a.bottom
+        }.minByOrNull { it.attr.width.toLong() * it.attr.height }
+        return hit?.takeIf { isSpecific(it, screenWidth, screenHeight) && isUnique(nodes, it) }
     }
 
     private fun escapeSelector(s: String) = s.replace("\\", "\\\\").replace("\"", "\\\"")
+
+    /** 面积不超过屏幕四分之一，且有 id、文字或描述 */
+    private fun isSpecific(node: NodeInfo, screenWidth: Int?, screenHeight: Int?): Boolean {
+        val a = node.attr
+        if (screenWidth == null || screenHeight == null) return false
+        if (a.width.toLong() * a.height * 4 > screenWidth.toLong() * screenHeight) return false
+        return listOf(a.vid, a.id, a.text, a.desc).any { !it.isNullOrEmpty() }
+    }
 
     private fun buildLocalRule(
         appId: String,
@@ -142,6 +209,7 @@ class AiSnapshotPickerVm : BaseViewModel() {
         activityId: String?,
         node: NodeInfo,
         point: Pair<Int, Int>?,
+        specific: Boolean,
     ): String {
         val rule = JSONObject()
             .put("key", 0)
@@ -160,11 +228,21 @@ class AiSnapshotPickerVm : BaseViewModel() {
                 "desc",
                 if (point != null) "点击屏幕坐标 (${point.first}, ${point.second})" else "点击所选组件",
             )
-            .put("actionMaximum", 1)
-            .put("resetMatch", "match")
             .put("rules", JSONArray().put(rule))
-        if (!activityId.isNullOrEmpty()) {
-            group.put("activityIds", JSONArray().put(activityId))
+        val splash = activityId != null &&
+            listOf("splash", "welcome").any { activityId.substringAfterLast('.').contains(it, ignoreCase = true) }
+        if (splash) {
+            // 开屏广告：每次启动应用只点一次，10 秒内没出现就不再匹配
+            group.put("actionMaximum", 1).put("resetMatch", "app").put("matchTime", 10000)
+                .put("activityIds", JSONArray().put(activityId))
+        } else if (specific) {
+            // 组件还在就每 3 秒再点一次
+            group.put("actionCd", 3000)
+        } else {
+            group.put("actionMaximum", 1).put("resetMatch", "activity")
+            if (!activityId.isNullOrEmpty()) {
+                group.put("activityIds", JSONArray().put(activityId))
+            }
         }
         return JSONObject()
             .put("id", appId)
